@@ -202,7 +202,9 @@ final class SleepRecorder: NSObject, ObservableObject {
         guard let changedEngine = notification.object as? AVAudioEngine else { return }
         let id = ObjectIdentifier(changedEngine)
         DispatchQueue.main.async { [weak self] in
-            guard let self, let engine, ObjectIdentifier(engine) == id, !engine.isRunning else { return }
+            guard let self else { return }
+            player.handleEngineChange(id)
+            guard let engine, ObjectIdentifier(engine) == id, !engine.isRunning else { return }
             stop(because: "L’enregistrement s’est arrêté après un changement de microphone.")
         }
     }

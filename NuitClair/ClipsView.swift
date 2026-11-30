@@ -4,57 +4,51 @@ struct ClipsView: View {
     @EnvironmentObject private var library: RecordingLibrary
     @EnvironmentObject private var player: ClipPlayer
     @EnvironmentObject private var recorder: SleepRecorder
+    @Environment(\.calendar) private var calendar
+
+    private var days: [(date: Date, clips: [SleepClip])] {
+        Dictionary(grouping: library.clips) { calendar.startOfDay(for: $0.startedAt) }
+            .map { (date: $0.key, clips: $0.value) }
+            .sorted { $0.date > $1.date }
+    }
 
     var body: some View {
-        let clips = library.clips
         NavigationStack {
-            VStack(spacing: 0) {
+            List {
                 if let message = library.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle")
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
                 }
-                if clips.isEmpty {
+                if recorder.state.isListening {
+                    Section {
+                        Label("Nuit en cours", systemImage: "waveform.circle.fill")
+                            .font(.headline)
+                        Text("Terminez la nuit pour écouter vos extraits.")
+                            .foregroundStyle(.secondary)
+                        Button("Terminer la nuit", action: recorder.toggle)
+                    }
+                }
+                if library.clips.isEmpty {
                     ContentUnavailableView(
                         "Aucun extrait",
-                        systemImage: "waveform.slash",
-                        description: Text("Les moments détectés pendant vos prochaines nuits apparaîtront ici.")
+                        systemImage: "waveform",
+                        description: Text("Les sons détectés apparaîtront ici après chaque extrait.")
                     )
-                } else {
-                    List {
-                        Section {
-                            LabeledContent {
-                                Text(library.totalDuration.clockText)
-                            } label: {
-                                Label(clips.count == 1 ? "1 extrait" : "\(clips.count) extraits", systemImage: "waveform")
-                            }
-                        } footer: {
-                            if !recorder.canPlayClips {
-                                Text("La lecture est disponible après la fin de l’enregistrement.")
-                            }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                ForEach(days, id: \.date) { day in
+                    Section {
+                        ForEach(day.clips) { clip in
+                            clipRow(clip)
                         }
-                        Section("Enregistrements") {
-                            ForEach(clips) { clip in
-                                ClipRow(
-                                    clip: clip,
-                                    isPlaying: player.playingID == clip.id,
-                                    canPlay: recorder.canPlayClips
-                                ) {
-                                    recorder.togglePlayback(of: clip)
-                                }
-                            }
-                            .onDelete { offsets in
-                                let selected = offsets.map { clips[$0] }
-                                if selected.contains(where: { $0.id == player.playingID }) {
-                                    player.stop()
-                                }
-                                library.delete(selected)
-                            }
-                        }
+                    } header: {
+                        Text(day.date, format: .dateTime.weekday(.wide).day().month(.wide).year())
+                            .textCase(nil)
+                            .font(.subheadline.weight(.semibold))
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Extraits")
             .alert(
                 "Lecture impossible",
@@ -70,40 +64,127 @@ struct ClipsView: View {
             }
         }
     }
-}
 
-private struct ClipRow: View {
-    let clip: SleepClip
-    let isPlaying: Bool
-    let canPlay: Bool
-    let play: () -> Void
+    private func clipRow(_ clip: SleepClip) -> some View {
+        let isSelected = player.playingID == clip.id
+        let isPlaying = isSelected && player.isPlaying
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Button(action: play) {
-                Label(isPlaying ? "Arrêter la lecture" : "Lire l’extrait", systemImage: isPlaying ? "stop.fill" : "play.fill")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 44, height: 44)
-                    .background(Color.indigo.opacity(0.12), in: .circle)
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                recorder.togglePlayback(of: clip)
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.headline)
+                        .foregroundStyle(isSelected ? Color.white : Color.indigo)
+                        .frame(width: 48, height: 48)
+                        .background(isSelected ? Color.indigo : Color.indigo.opacity(0.12), in: .circle)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(clip.startedAt, format: .dateTime.hour().minute())
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(clip.duration.clockText)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if clip.containsSpeech == true {
+                            Label("Parole détectée", systemImage: "person.wave.2")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.indigo)
+                        } else if clip.containsSpeech == false {
+                            Label("Son détecté", systemImage: "waveform")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(!canPlay)
+            .disabled(!recorder.canPlayClips)
+            .opacity(recorder.canPlayClips ? 1 : 0.55)
+            .accessibilityHint(isPlaying ? "Met la lecture en pause" : "Écoute cet extrait")
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(clip.startedAt.clipDateText)
-                    .font(.subheadline.weight(.medium))
-                Group {
-                    if let peak = clip.peakDecibels {
-                        Text("\(clip.duration.clockText) · pic \(peak.formatted(.number.precision(.fractionLength(0)))) dBFS")
-                    } else {
-                        Text(clip.duration.clockText)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if isSelected {
+                ClipProgressView(player: player)
             }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .swipeActions(allowsFullSwipe: false) {
+            Button("Supprimer", systemImage: "trash", role: .destructive) {
+                if isSelected { player.stop() }
+                library.delete([clip])
+            }
+        }
+    }
+}
+
+private struct ClipProgressView: View {
+    @ObservedObject var player: ClipPlayer
+    @State private var draftPosition: TimeInterval?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            progress
+            VStack(alignment: .leading, spacing: 2) {
+                LabeledContent {
+                    Text(player.boost == 0 ? "Normal" : "+\(Int(player.boost)) dB")
+                        .monospacedDigit()
+                } label: {
+                    Label("Amplification", systemImage: "speaker.wave.2")
+                }
+                .font(.subheadline)
+                Slider(value: $player.boost, in: 0...18, step: 3) {
+                    Text("Amplification de la lecture")
+                }
+                .tint(.indigo)
+                .accessibilityValue(player.boost == 0 ? "Normal" : "Plus \(Int(player.boost)) décibels")
+            }
+        }
+    }
+
+    private var progress: some View {
+        TimelineView(.animation(minimumInterval: 0.15, paused: !player.isPlaying)) { _ in
+            let position = draftPosition ?? player.position
+            VStack(spacing: 2) {
+                Slider(
+                    value: Binding(
+                        get: { draftPosition ?? player.position },
+                        set: { value in
+                            if draftPosition != nil {
+                                draftPosition = value
+                            } else {
+                                player.seek(to: value)
+                            }
+                        }
+                    ),
+                    in: 0...max(0.01, player.duration),
+                    onEditingChanged: { editing in
+                        if editing {
+                            draftPosition = player.position
+                        } else if let draftPosition {
+                            player.seek(to: draftPosition)
+                            self.draftPosition = nil
+                        }
+                    }
+                ) {
+                    Text("Position de lecture")
+                }
+                .tint(.indigo)
+                .accessibilityValue(position.clockText)
+
+                HStack {
+                    Text(position.clockText)
+                    Spacer()
+                    Text(player.duration.clockText)
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            }
         }
     }
 }
