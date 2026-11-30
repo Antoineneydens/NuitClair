@@ -4,7 +4,7 @@ NuitClair est une petite application iPhone qui écoute pendant une nuit et cons
 
 ## Ce que l'application détecte
 
-L’application surveille le niveau sonore du microphone. Lorsqu’un son dépasse nettement le bruit ambiant, elle crée un extrait, avec environ deux secondes juste avant le déclenchement et jusqu’à 25 secondes après le dernier son détecté par défaut. Elle ne prétend pas diagnostiquer l’apnée du sommeil ni reconnaître de manière fiable un ronflement, une parole ou une alarme.
+L’application repère les passages parlés sur l’iPhone, y compris certains chuchotements, et conserve aussi les bruits qui dépassent nettement le niveau ambiant. L’onglet « Extraits » indique les passages où la parole a été détectée. L’analyse ne détermine pas qui parle. Un extrait comprend environ deux secondes juste avant le déclenchement et jusqu’à 25 secondes après le dernier son détecté par défaut.
 
 Les réglages permettent d’ajuster la sensibilité et de choisir le délai après le dernier son, de 10 à 40 secondes. Chaque extrait dure au maximum 45 secondes. L’onglet « Extraits » permet de supprimer les enregistrements et de les écouter une fois la nuit terminée.
 

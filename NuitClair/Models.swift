@@ -6,6 +6,7 @@ struct SleepClip: Identifiable, Codable, Hashable {
     let startedAt: Date
     let duration: TimeInterval
     let peakDecibels: Double?
+    var containsSpeech: Bool? = nil
 
     static func fileName(for id: UUID) -> String {
         "nuitclair-\(id.uuidString).m4a"

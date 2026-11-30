@@ -14,6 +14,10 @@ struct NightView: View {
                 VStack(spacing: 24) {
                     hero
                     if recorder.state.isListening { listeningCard }
+                    if recorder.state.isListening && recorder.speechAnalysisUnavailable {
+                        Label("La détection de parole est indisponible. La détection des bruits continue.", systemImage: "exclamationmark.triangle")
+                            .font(.subheadline)
+                    }
                     statusCopy
                     Button(action: recorder.toggle) {
                         Label(
@@ -31,7 +35,7 @@ struct NightView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Fonctionnement", systemImage: "lock.shield")
                             .font(.headline)
-                        Text("L’app surveille le volume sonore, s’adapte au bruit de la pièce, puis conserve seulement les moments qui dépassent le seuil. Les extraits restent sur cet iPhone.")
+                        Text("L’app conserve les passages où elle détecte de la parole ou un bruit notable. L’analyse et les extraits restent sur cet iPhone.")
                             .foregroundStyle(.secondary)
                         Label("Placez l’iPhone près du lit, écran verrouillable et si possible branché.", systemImage: "powerplug.fill")
                             .font(.subheadline)

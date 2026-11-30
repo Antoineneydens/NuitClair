@@ -16,6 +16,9 @@ struct SettingsView: View {
                     Text(sensitivityDescription)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    Text("La détection de parole est active à chaque niveau de sensibilité.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Durée des extraits") {
@@ -38,7 +41,7 @@ struct SettingsView: View {
 
                 Section("À savoir") {
                     Label("Les extraits sont stockés uniquement sur cet iPhone.", systemImage: "lock.fill")
-                    Label("La détection se base sur le niveau sonore, pas sur un diagnostic médical.", systemImage: "waveform.path.ecg")
+                    Label("L’analyse détecte des passages parlés et des bruits. Elle ne détermine pas qui parle.", systemImage: "waveform.path.ecg")
                     Label("Pour de meilleurs résultats, laissez le téléphone branché et microphone dégagé.", systemImage: "powerplug.fill")
                 }
             }

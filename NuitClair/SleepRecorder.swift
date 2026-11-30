@@ -18,6 +18,7 @@ final class SleepRecorder: NSObject, ObservableObject {
     @Published private(set) var state: State = .ready
     @Published private(set) var liveDecibels: Double = -80
     @Published private(set) var isCapturingClip = false
+    @Published private(set) var speechAnalysisUnavailable = false
     var canPlayClips: Bool { !state.isListening && state != .requestingPermission }
 
     @Published var sensitivity: Sensitivity {
@@ -125,7 +126,10 @@ final class SleepRecorder: NSObject, ObservableObject {
             }
 
             let id = UUID()
-            let capture = ClipCapture(directory: library.directory, sensitivity: sensitivity, tailDuration: tailDuration) { [weak self] event in
+            speechAnalysisUnavailable = false
+            let capture = ClipCapture(
+                directory: library.directory, format: format, sensitivity: sensitivity, tailDuration: tailDuration
+            ) { [weak self] event in
                 DispatchQueue.main.async { [weak self] in self?.receive(event, from: id) }
             }
 
@@ -179,6 +183,9 @@ final class SleepRecorder: NSObject, ObservableObject {
         case .failed(let message):
             guard id == captureID else { return }
             stop(because: "Impossible d’enregistrer un extrait : \(message)")
+        case .speechAnalysisUnavailable:
+            guard id == captureID else { return }
+            speechAnalysisUnavailable = true
         }
     }
 

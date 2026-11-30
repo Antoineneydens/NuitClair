@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SoundAnalysis
 
 // The tap hands off its own copy of each buffer. All capture state lives on the serial queue.
 final class ClipCapture: @unchecked Sendable {
@@ -7,6 +8,30 @@ final class ClipCapture: @unchecked Sendable {
         case level(Double, isCapturing: Bool)
         case clip(SleepClip)
         case failed(String)
+        case speechAnalysisUnavailable
+    }
+
+    private final class SpeechObserver: NSObject, SNResultsObserving {
+        let onClassification: (TimeInterval, Double) -> Void
+        let onFailure: () -> Void
+
+        init(onClassification: @escaping (TimeInterval, Double) -> Void, onFailure: @escaping () -> Void) {
+            self.onClassification = onClassification
+            self.onFailure = onFailure
+        }
+
+        func request(_ request: SNRequest, didProduce result: SNResult) {
+            guard let result = result as? SNClassificationResult else { return }
+            let speechConfidence = result.classifications
+                .filter { $0.identifier == "speech" || $0.identifier == "whispering" }
+                .map(\.confidence)
+                .max() ?? 0
+            onClassification(result.timeRange.end.seconds, speechConfidence)
+        }
+
+        func request(_ request: SNRequest, didFailWithError error: Error) {
+            onFailure()
+        }
     }
 
     private struct Sample: @unchecked Sendable {
@@ -35,10 +60,12 @@ final class ClipCapture: @unchecked Sendable {
     private struct ActiveClip {
         let id: UUID
         let startedAt: Date
+        let streamStart: TimeInterval
         var file: AVAudioFile?
         var duration: TimeInterval = 0
         var quietDuration: TimeInterval = 0
         var peakDecibels: Double = -80
+        var containsSpeech = false
 
         mutating func write(_ sample: Sample, decibels: Double) throws {
             try file?.write(from: sample.buffer)
@@ -57,38 +84,69 @@ final class ClipCapture: @unchecked Sendable {
     private var preRollDuration: TimeInterval = 0
     private var activeClip: ActiveClip?
     private var noiseFloor: Double = -62
-    private var consecutiveLoudBuffers = 0
+    private var loudDuration: TimeInterval = 0
+    private var previousSpeechCandidateEnd: TimeInterval?
+    private var lastClassificationEnd: TimeInterval = 0
     private var lastLevelUpdate: TimeInterval = 0
     private let maxClipDuration: TimeInterval = 45
     private let preRollLimit: TimeInterval = 2
+    private let sampleRate: Double
+    private var nextFrame: AVAudioFramePosition = 0
+    private var speechAnalyzer: SNAudioStreamAnalyzer?
+    private var speechObserver: SpeechObserver?
 
     init(
         directory: URL,
+        format: AVAudioFormat,
         sensitivity: Sensitivity,
         tailDuration: TimeInterval,
         report: @escaping @Sendable (Event) -> Void
     ) {
         self.directory = directory
+        self.sampleRate = format.sampleRate
         self.sensitivity = sensitivity
         self.tailDuration = tailDuration
         self.report = report
+        let observer = SpeechObserver { [weak self] end, confidence in
+            guard let self else { return }
+            self.queue.async { self.handleClassification(endingAt: end, confidence: confidence) }
+        } onFailure: { [weak self] in
+            guard let self else { return }
+            self.queue.async { self.disableSpeechAnalysis() }
+        }
+        do {
+            let analyzer = SNAudioStreamAnalyzer(format: format)
+            let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+            request.windowDuration = CMTime(seconds: 1, preferredTimescale: 16_000)
+            request.overlapFactor = 0.5
+            try analyzer.add(request, withObserver: observer)
+            speechObserver = observer
+            speechAnalyzer = analyzer
+        } catch {
+            report(.speechAnalysisUnavailable)
+        }
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
-        guard buffer.frameLength > 0,
-              let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
-              let source = buffer.floatChannelData, let target = copy.floatChannelData else { return }
-        copy.frameLength = buffer.frameLength
+        guard let copy = Self.copyBuffer(buffer, frames: buffer.frameLength) else { return }
+        let sample = Sample(buffer: copy, date: .now)
+        queue.async { self.process(sample) }
+    }
+
+    private static func copyBuffer(_ buffer: AVAudioPCMBuffer, frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        guard frames > 0,
+              let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: frames),
+              let source = buffer.floatChannelData, let target = copy.floatChannelData else { return nil }
+        copy.frameLength = frames
         if buffer.format.isInterleaved {
-            target[0].update(from: source[0], count: Int(buffer.frameLength) * buffer.stride)
+            target[0].update(from: source[0], count: Int(frames) * buffer.stride)
         } else {
             for channel in 0..<Int(buffer.format.channelCount) {
-                target[channel].update(from: source[channel], count: Int(buffer.frameLength))
+                target[channel].update(from: source[channel], count: Int(frames))
             }
         }
 
-        let sample = Sample(buffer: copy, date: .now)
-        queue.async { self.process(sample) }
+        return copy
     }
 
     func update(sensitivity: Sensitivity, tailDuration: TimeInterval) {
@@ -101,6 +159,9 @@ final class ClipCapture: @unchecked Sendable {
     func stop() {
         queue.sync {
             acceptsSamples = false
+            speechAnalyzer?.removeAllRequests()
+            speechAnalyzer = nil
+            speechObserver = nil
             finishClip()
             preRoll.removeAll()
         }
@@ -108,6 +169,8 @@ final class ClipCapture: @unchecked Sendable {
 
     private func process(_ sample: Sample) {
         guard acceptsSamples else { return }
+        speechAnalyzer?.analyze(sample.buffer, atAudioFramePosition: nextFrame)
+        nextFrame += AVAudioFramePosition(sample.buffer.frameLength)
         let decibels = sample.decibels
         let isLoud = decibels > max(sensitivity.minimumDecibels, noiseFloor + 14)
         let wasCapturing = activeClip != nil
@@ -116,14 +179,16 @@ final class ClipCapture: @unchecked Sendable {
             if wasCapturing {
                 try continueClip(with: sample, decibels: decibels, isLoud: isLoud)
             } else {
-                noiseFloor = (noiseFloor * 0.985) + (min(decibels, noiseFloor + 3) * 0.015)
+                // Keep adaptation and the trigger duration independent of the microphone's buffer size.
+                let adaptation = 1 - exp(-sample.duration / 3)
+                noiseFloor += (min(decibels, noiseFloor + 3) - noiseFloor) * adaptation
                 preRoll.append((sample, decibels))
                 preRollDuration += sample.duration
                 while preRollDuration > preRollLimit, preRoll.count > 1 {
                     preRollDuration -= preRoll.removeFirst().sample.duration
                 }
-                consecutiveLoudBuffers = isLoud ? consecutiveLoudBuffers + 1 : 0
-                if consecutiveLoudBuffers >= 3 {
+                loudDuration = isLoud ? loudDuration + sample.duration : 0
+                if loudDuration >= 0.12 {
                     try beginClip(endingWith: sample)
                 }
             }
@@ -142,6 +207,49 @@ final class ClipCapture: @unchecked Sendable {
         }
     }
 
+    private func disableSpeechAnalysis() {
+        guard acceptsSamples, speechAnalyzer != nil else { return }
+        speechAnalyzer?.removeAllRequests()
+        speechAnalyzer = nil
+        speechObserver = nil
+        report(.speechAnalysisUnavailable)
+    }
+
+    private func handleClassification(endingAt end: TimeInterval, confidence: Double) {
+        guard acceptsSamples, speechAnalyzer != nil, end.isFinite, end > lastClassificationEnd else { return }
+        lastClassificationEnd = end
+        let streamTime = Double(nextFrame) / sampleRate
+        let age = max(0, streamTime - end)
+        guard age < preRollLimit, confidence >= 0.4 else {
+            previousSpeechCandidateEnd = nil
+            return
+        }
+
+        // A strong result can keep a short utterance. A weaker result needs a second window.
+        let previousEnd = previousSpeechCandidateEnd
+        previousSpeechCandidateEnd = end
+        guard confidence >= 0.65 || previousEnd.map({ end - $0 <= 0.75 }) == true else { return }
+
+        if let activeClip {
+            guard end > activeClip.streamStart else { return }
+            self.activeClip?.containsSpeech = true
+            self.activeClip?.quietDuration = min(activeClip.quietDuration, age)
+            return
+        }
+
+        guard age < preRollDuration, let sample = preRoll.last?.sample else { return }
+        do {
+            try beginClip(endingWith: sample)
+            activeClip?.containsSpeech = true
+            activeClip?.quietDuration = age
+            report(.level(sample.decibels, isCapturing: true))
+        } catch {
+            acceptsSamples = false
+            finishClip()
+            report(.failed(error.localizedDescription))
+        }
+    }
+
     private func beginClip(endingWith sample: Sample) throws {
         let id = UUID()
         let url = directory.appending(path: SleepClip.fileName(for: id))
@@ -156,7 +264,10 @@ final class ClipCapture: @unchecked Sendable {
             let file = try AVAudioFile(
                 forWriting: url, settings: settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved
             )
-            activeClip = ActiveClip(id: id, startedAt: sample.date.addingTimeInterval(-preRollDuration), file: file)
+            activeClip = ActiveClip(
+                id: id, startedAt: sample.date.addingTimeInterval(-preRollDuration),
+                streamStart: Double(nextFrame) / sampleRate - preRollDuration, file: file
+            )
         } catch {
             try? FileManager.default.removeItem(at: url)
             throw error
@@ -174,12 +285,16 @@ final class ClipCapture: @unchecked Sendable {
         let remaining = min(maxClipDuration - duration, isLoud ? .infinity : tailDuration - quietDuration)
         let shouldFinish = sample.duration >= remaining
 
-        if shouldFinish {
-            let frames = max(0, remaining * sample.buffer.format.sampleRate)
-            sample.buffer.frameLength = min(sample.buffer.frameLength, AVAudioFrameCount(frames.rounded()))
-        }
-        if sample.buffer.frameLength > 0 {
+        if !shouldFinish {
             try activeClip?.write(sample, decibels: decibels)
+        } else {
+            let frames = AVAudioFrameCount(max(0, remaining * sample.buffer.format.sampleRate).rounded())
+            if frames > 0 {
+                guard let buffer = Self.copyBuffer(sample.buffer, frames: min(frames, sample.buffer.frameLength)) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try activeClip?.write(Sample(buffer: buffer, date: sample.date), decibels: decibels)
+            }
         }
         activeClip?.quietDuration = isLoud ? 0 : quietDuration + sample.duration
 
@@ -192,7 +307,7 @@ final class ClipCapture: @unchecked Sendable {
         guard var clip = activeClip else { return }
         activeClip = nil
         clip.file = nil
-        consecutiveLoudBuffers = 0
+        loudDuration = 0
 
         let fileName = SleepClip.fileName(for: clip.id)
         guard clip.duration > 0 else {
@@ -201,7 +316,7 @@ final class ClipCapture: @unchecked Sendable {
         }
         report(.clip(SleepClip(
             id: clip.id, fileName: fileName, startedAt: clip.startedAt,
-            duration: clip.duration, peakDecibels: clip.peakDecibels
+            duration: clip.duration, peakDecibels: clip.peakDecibels, containsSpeech: clip.containsSpeech
         )))
     }
 }
