@@ -16,6 +16,8 @@
 		A10000000000000000000007 /* ClipsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* ClipsView.swift */; };
 		A10000000000000000000008 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* SettingsView.swift */; };
 		A10000000000000000000009 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* Assets.xcassets */; };
+		A10000000000000000000010 /* ClipCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* ClipCapture.swift */; };
+		A10000000000000000000011 /* ClipPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* ClipPlayer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +32,8 @@
 		A20000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000010 /* NuitClair.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NuitClair.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000000000000000000012 /* ClipCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipCapture.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* ClipPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipPlayer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -58,6 +62,8 @@
 				A20000000000000000000002 /* Models.swift */,
 				A20000000000000000000003 /* RecordingLibrary.swift */,
 				A20000000000000000000004 /* SleepRecorder.swift */,
+				A20000000000000000000012 /* ClipCapture.swift */,
+				A20000000000000000000013 /* ClipPlayer.swift */,
 				A20000000000000000000005 /* RootView.swift */,
 				A20000000000000000000006 /* NightView.swift */,
 				A20000000000000000000007 /* ClipsView.swift */,
@@ -152,6 +158,8 @@
 				A10000000000000000000006 /* NightView.swift in Sources */,
 				A10000000000000000000007 /* ClipsView.swift in Sources */,
 				A10000000000000000000008 /* SettingsView.swift in Sources */,
+				A10000000000000000000010 /* ClipCapture.swift in Sources */,
+				A10000000000000000000011 /* ClipPlayer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

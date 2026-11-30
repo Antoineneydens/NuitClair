@@ -4,19 +4,16 @@ struct SleepClip: Identifiable, Codable, Hashable {
     let id: UUID
     let fileName: String
     let startedAt: Date
-    var duration: TimeInterval
-    var peakDecibels: Double
+    let duration: TimeInterval
+    let peakDecibels: Double?
 
-    init(id: UUID = UUID(), fileName: String, startedAt: Date, duration: TimeInterval = 0, peakDecibels: Double) {
-        self.id = id
-        self.fileName = fileName
-        self.startedAt = startedAt
-        self.duration = duration
-        self.peakDecibels = peakDecibels
+    static func fileName(for id: UUID) -> String {
+        "nuitclair-\(id.uuidString).m4a"
     }
 
-    var fileURL: URL {
-        RecordingPaths.recordingsDirectory.appendingPathComponent(fileName)
+    static func fileID(for fileName: String) -> UUID? {
+        guard fileName.hasPrefix("nuitclair-"), fileName.hasSuffix(".m4a") else { return nil }
+        return UUID(uuidString: String(fileName.dropFirst("nuitclair-".count).dropLast(".m4a".count)))
     }
 }
 
@@ -38,27 +35,19 @@ enum Sensitivity: String, CaseIterable, Identifiable, Codable {
     var minimumDecibels: Double {
         switch self {
         case .calm: -31
-        case .balanced: -38
-        case .sensitive: -45
+        case .balanced: -40
+        case .sensitive: -50
         }
-    }
-}
-
-enum RecordingPaths {
-    static var recordingsDirectory: URL {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return documents.appendingPathComponent("ExtraitsSommeil", isDirectory: true)
-    }
-
-    static var indexURL: URL {
-        recordingsDirectory.appendingPathComponent("index.json")
     }
 }
 
 extension TimeInterval {
     var clockText: String {
-        let total = Int(self.rounded(.down))
-        return String(format: "%02d:%02d", total / 60, total % 60)
+        let seconds = isFinite ? max(0, rounded(.down)) : 0
+        let pattern: Duration.TimeFormatStyle.Pattern = seconds >= 3_600
+            ? .hourMinuteSecond(padHourToLength: 2)
+            : .minuteSecond(padMinuteToLength: 2)
+        return Duration.seconds(seconds).formatted(.time(pattern: pattern))
     }
 }
 

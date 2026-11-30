@@ -27,7 +27,9 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
-                        Slider(value: $recorder.tailDuration, in: 10...40, step: 5)
+                        Slider(value: $recorder.tailDuration, in: 10...40, step: 5) {
+                            Text("Durée après le dernier son")
+                        }
                     }
                     Text("Chaque extrait s’arrête aussi au bout de 45 secondes pour éviter les enregistrements trop longs.")
                         .font(.footnote)

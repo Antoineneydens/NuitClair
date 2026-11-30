@@ -54,6 +54,7 @@ struct NightView: View {
                 .font(.system(size: 72))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(recorder.state.isListening ? .mint : .indigo)
+                .accessibilityHidden(true)
             Text(recorder.state.isListening ? "À l’écoute" : "Prêt pour la nuit")
                 .font(.title.bold())
             Text(recorder.state.isListening ? "Les sons significatifs seront isolés automatiquement." : "Un seul geste pour commencer.")
@@ -70,30 +71,49 @@ struct NightView: View {
 
     private var listeningCard: some View {
         VStack(spacing: 14) {
-            HStack {
-                Label(recorder.isCapturingClip ? "Extrait en cours" : "Surveillance silencieuse", systemImage: recorder.isCapturingClip ? "record.circle.fill" : "ear.fill")
-                    .foregroundStyle(recorder.isCapturingClip ? .red : .primary)
-                Spacer()
-                if let listeningSince {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(context.date.timeIntervalSince(listeningSince).clockText)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    listeningStatus.fixedSize(horizontal: true, vertical: false)
+                    Spacer()
+                    elapsedTime
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    listeningStatus
+                    elapsedTime
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             MeterView(value: recorder.liveDecibels)
             HStack {
                 Text("Niveau actuel")
                 Spacer()
-                Text("\(Int(recorder.liveDecibels)) dB")
+                Text("\(Int(recorder.liveDecibels)) dBFS")
                     .monospacedDigit()
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
         }
         .padding()
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var listeningStatus: some View {
+        Label(
+            recorder.isCapturingClip ? "Extrait en cours" : "Surveillance silencieuse",
+            systemImage: recorder.isCapturingClip ? "record.circle.fill" : "ear.fill"
+        )
+        .foregroundStyle(recorder.isCapturingClip ? .red : .primary)
+    }
+
+    @ViewBuilder private var elapsedTime: some View {
+        if let listeningSince {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(context.date.timeIntervalSince(listeningSince).clockText)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ViewBuilder private var statusCopy: some View {
@@ -126,7 +146,7 @@ private struct MeterView: View {
             }
         }
         .frame(height: 10)
-        .accessibilityLabel("Niveau sonore \(Int(value)) décibels")
+        .accessibilityHidden(true)
     }
 }
 

@@ -1,14 +1,21 @@
-import AVFoundation
 import SwiftUI
 
 struct ClipsView: View {
     @EnvironmentObject private var library: RecordingLibrary
-    @StateObject private var player = ClipPlayer()
+    @EnvironmentObject private var player: ClipPlayer
+    @EnvironmentObject private var recorder: SleepRecorder
 
     var body: some View {
+        let clips = library.clips
         NavigationStack {
-            Group {
-                if library.clips.isEmpty {
+            VStack(spacing: 0) {
+                if let message = library.errorMessage {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                if clips.isEmpty {
                     ContentUnavailableView(
                         "Aucun extrait",
                         systemImage: "waveform.slash",
@@ -17,81 +24,86 @@ struct ClipsView: View {
                 } else {
                     List {
                         Section {
-                            HStack {
-                                Label("\(library.clips.count) extrait\(library.clips.count > 1 ? "s" : "")", systemImage: "waveform")
-                                Spacer()
+                            LabeledContent {
                                 Text(library.totalDuration.clockText)
-                                    .foregroundStyle(.secondary)
+                            } label: {
+                                Label(clips.count == 1 ? "1 extrait" : "\(clips.count) extraits", systemImage: "waveform")
+                            }
+                        } footer: {
+                            if !recorder.canPlayClips {
+                                Text("La lecture est disponible après la fin de l’enregistrement.")
                             }
                         }
                         Section("Enregistrements") {
-                            ForEach(library.clips) { clip in
-                                ClipRow(clip: clip, player: player)
+                            ForEach(clips) { clip in
+                                ClipRow(
+                                    clip: clip,
+                                    isPlaying: player.playingID == clip.id,
+                                    canPlay: recorder.canPlayClips
+                                ) {
+                                    recorder.togglePlayback(of: clip)
+                                }
                             }
                             .onDelete { offsets in
-                                offsets.map { library.clips[$0] }.forEach(library.delete)
+                                let selected = offsets.map { clips[$0] }
+                                if selected.contains(where: { $0.id == player.playingID }) {
+                                    player.stop()
+                                }
+                                library.delete(selected)
                             }
                         }
                     }
                 }
             }
             .navigationTitle("Extraits")
+            .alert(
+                "Lecture impossible",
+                isPresented: Binding(
+                    get: { player.errorMessage != nil },
+                    set: { if !$0 { player.errorMessage = nil } }
+                ),
+                presenting: player.errorMessage
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
         }
     }
 }
 
 private struct ClipRow: View {
     let clip: SleepClip
-    @ObservedObject var player: ClipPlayer
+    let isPlaying: Bool
+    let canPlay: Bool
+    let play: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Button { player.toggle(clip) } label: {
-                Image(systemName: player.playingID == clip.id ? "stop.fill" : "play.fill")
-                    .frame(width: 38, height: 38)
-                    .background(Color.indigo.opacity(0.12), in: Circle())
+            Button(action: play) {
+                Label(isPlaying ? "Arrêter la lecture" : "Lire l’extrait", systemImage: isPlaying ? "stop.fill" : "play.fill")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+                    .background(Color.indigo.opacity(0.12), in: .circle)
             }
             .buttonStyle(.plain)
+            .disabled(!canPlay)
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(clip.startedAt.clipDateText)
                     .font(.subheadline.weight(.medium))
-                Text("\(clip.duration.clockText) · pic \(Int(clip.peakDecibels)) dB")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Group {
+                    if let peak = clip.peakDecibels {
+                        Text("\(clip.duration.clockText) · pic \(peak.formatted(.number.precision(.fractionLength(0)))) dBFS")
+                    } else {
+                        Text(clip.duration.clockText)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-            Spacer()
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
         }
-        .accessibilityLabel("Extrait du \(clip.startedAt.clipDateText)")
     }
 }
-
-final class ClipPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
-    @Published var playingID: UUID?
-    private var audioPlayer: AVAudioPlayer?
-
-    func toggle(_ clip: SleepClip) {
-        if playingID == clip.id {
-            stop()
-            return
-        }
-        do {
-            audioPlayer = try AVAudioPlayer(contentsOf: clip.fileURL)
-            audioPlayer?.delegate = self
-            audioPlayer?.play()
-            playingID = clip.id
-        } catch {
-            stop()
-        }
-    }
-
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        stop()
-    }
-
-    private func stop() {
-        audioPlayer?.stop()
-        audioPlayer = nil
-        playingID = nil
-    }
-}
-
