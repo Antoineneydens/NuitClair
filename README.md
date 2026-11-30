@@ -21,3 +21,6 @@ Avant de dormir, branchez idéalement l’iPhone et posez-le près du lit, micro
 
 Les enregistrements restent sur l’appareil et le dossier des extraits est exclu des sauvegardes iOS. Supprimer un extrait dans l’app supprime son fichier audio local.
 
+## Contributeurs
+
+- **OpenAI Codex** — Assistance au développement de la détection de parole, de l’onglet Extraits et de l’amplification à la lecture.
