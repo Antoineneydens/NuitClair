@@ -3,4 +3,5 @@ DerivedData/
 build/
 xcuserdata/
 *.xcuserstate
+NuitClair.xcodeproj/project.xcworkspace/
 
