@@ -109,7 +109,7 @@ struct ClipsView: View {
             .accessibilityHint(isPlaying ? "Met la lecture en pause" : "Écoute cet extrait")
 
             if isSelected {
-                ClipProgressView(player: player)
+                ClipProgressView(player: player, url: library.fileURL(for: clip))
             }
         }
         .padding(.vertical, 6)
@@ -124,7 +124,10 @@ struct ClipsView: View {
 
 private struct ClipProgressView: View {
     @ObservedObject var player: ClipPlayer
+    let url: URL
     @State private var draftPosition: TimeInterval?
+    @State private var waveform: [Float]?
+    @State private var waveformUnavailable = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -144,12 +147,37 @@ private struct ClipProgressView: View {
                 .accessibilityValue(player.boost == 0 ? "Normal" : "Plus \(Int(player.boost)) décibels")
             }
         }
+        .task(id: url) {
+            waveform = nil
+            waveformUnavailable = false
+            do {
+                let levels = try await ClipWaveform.load(from: url)
+                try Task.checkCancellation()
+                waveform = levels
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                waveformUnavailable = true
+            }
+        }
     }
 
     private var progress: some View {
         TimelineView(.animation(minimumInterval: 0.15, paused: !player.isPlaying)) { _ in
             let position = draftPosition ?? player.position
             VStack(spacing: 2) {
+                if let waveform {
+                    waveformChart(waveform, position: position)
+                } else if waveformUnavailable {
+                    Text("Graphique sonore indisponible")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView("Analyse de l’extrait…")
+                        .font(.caption)
+                        .frame(height: 56)
+                }
                 Slider(
                     value: Binding(
                         get: { draftPosition ?? player.position },
@@ -186,5 +214,29 @@ private struct ClipProgressView: View {
                 .accessibilityHidden(true)
             }
         }
+    }
+
+    private func waveformChart(_ levels: [Float], position: TimeInterval) -> some View {
+        Canvas { context, size in
+            let progress = min(1, max(0, position / max(0.01, player.duration)))
+            let playhead = size.width * progress
+            let spacing = size.width / CGFloat(levels.count)
+            for (index, level) in levels.enumerated() {
+                let x = (CGFloat(index) + 0.5) * spacing
+                let height = max(2, size.height * 0.84 * CGFloat(level))
+                let rect = CGRect(x: x - spacing * 0.34, y: (size.height - height) / 2, width: spacing * 0.68, height: height)
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: spacing * 0.34),
+                    with: .color(x <= playhead ? .indigo : .secondary.opacity(0.48))
+                )
+            }
+            let x = min(size.width - 1, max(1, playhead))
+            var line = Path()
+            line.move(to: CGPoint(x: x, y: 0))
+            line.addLine(to: CGPoint(x: x, y: size.height))
+            context.stroke(line, with: .color(.indigo), lineWidth: 2)
+        }
+        .frame(height: 56)
+        .accessibilityHidden(true)
     }
 }

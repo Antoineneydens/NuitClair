@@ -47,6 +47,7 @@ final class ClipPlayer: ObservableObject {
                 isPlaying = false
             } else {
                 do {
+                    try activateSession()
                     if !engine.isRunning { try engine.start() }
                     node.play()
                     isPlaying = true
@@ -61,9 +62,7 @@ final class ClipPlayer: ObservableObject {
         do {
             let file = try AVAudioFile(forReading: url)
             guard file.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
-            try session.setCategory(.playback, mode: .default)
-            try session.setActive(true)
-            sessionActive = true
+            try activateSession()
 
             let engine = AVAudioEngine()
             let node = AVAudioPlayerNode()
@@ -111,7 +110,7 @@ final class ClipPlayer: ObservableObject {
         ) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self, playbackID == id else { return }
-                stop()
+                finishPlayback()
             }
         }
     }
@@ -127,14 +126,32 @@ final class ClipPlayer: ObservableObject {
         scheduledFrame = 0
         playingID = nil
         isPlaying = false
-        if sessionActive {
-            sessionActive = false
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        deactivateSession()
+    }
+
+    private func finishPlayback() {
+        engine?.pause()
+        schedule(from: 0)
+        pausedPosition = duration
+        isPlaying = false
+        deactivateSession()
+    }
+
+    private func activateSession() throws {
+        guard !sessionActive else { return }
+        try session.setCategory(.playback, mode: .default)
+        try session.setActive(true)
+        sessionActive = true
+    }
+
+    private func deactivateSession() {
+        guard sessionActive else { return }
+        sessionActive = false
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func handleEngineChange(_ id: ObjectIdentifier) {
-        guard let engine, ObjectIdentifier(engine) == id, !engine.isRunning else { return }
+        guard sessionActive, let engine, ObjectIdentifier(engine) == id, !engine.isRunning else { return }
         stop()
         errorMessage = "La sortie audio a changé. Relancez la lecture de l’extrait."
     }
