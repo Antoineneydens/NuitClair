@@ -89,8 +89,10 @@ final class ClipCapture: @unchecked Sendable {
     private var lastClassificationEnd: TimeInterval = 0
     private var lastLevelUpdate: TimeInterval = 0
     private let maxClipDuration: TimeInterval = 45
-    private let preRollLimit: TimeInterval = 2
+    private let preRollLimit: TimeInterval = 3
     private let sampleRate: Double
+    private let rumbleCoefficient: Float
+    private var channelBaselines: [Float]
     private var nextFrame: AVAudioFramePosition = 0
     private var speechAnalyzer: SNAudioStreamAnalyzer?
     private var speechObserver: SpeechObserver?
@@ -104,6 +106,8 @@ final class ClipCapture: @unchecked Sendable {
     ) {
         self.directory = directory
         self.sampleRate = format.sampleRate
+        self.rumbleCoefficient = Float(1 - exp(-2 * .pi * 140 / format.sampleRate))
+        self.channelBaselines = Array(repeating: 0, count: Int(format.channelCount))
         self.sensitivity = sensitivity
         self.tailDuration = tailDuration
         self.report = report
@@ -117,8 +121,8 @@ final class ClipCapture: @unchecked Sendable {
         do {
             let analyzer = SNAudioStreamAnalyzer(format: format)
             let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-            request.windowDuration = CMTime(seconds: 1, preferredTimescale: 16_000)
-            request.overlapFactor = 0.5
+            request.windowDuration = CMTime(seconds: 0.75, preferredTimescale: 16_000)
+            request.overlapFactor = 0.67
             try analyzer.add(request, withObserver: observer)
             speechObserver = observer
             speechAnalyzer = analyzer
@@ -169,10 +173,10 @@ final class ClipCapture: @unchecked Sendable {
 
     private func process(_ sample: Sample) {
         guard acceptsSamples else { return }
-        speechAnalyzer?.analyze(sample.buffer, atAudioFramePosition: nextFrame)
-        nextFrame += AVAudioFramePosition(sample.buffer.frameLength)
         let decibels = sample.decibels
-        let isLoud = decibels > max(sensitivity.minimumDecibels, noiseFloor + 14)
+        let detectionLevel = analyze(sample) ?? decibels
+        nextFrame += AVAudioFramePosition(sample.buffer.frameLength)
+        let isLoud = detectionLevel > max(sensitivity.minimumDecibels, noiseFloor + 14)
         let wasCapturing = activeClip != nil
 
         do {
@@ -181,14 +185,14 @@ final class ClipCapture: @unchecked Sendable {
             } else {
                 // Keep adaptation and the trigger duration independent of the microphone's buffer size.
                 let adaptation = 1 - exp(-sample.duration / 3)
-                noiseFloor += (min(decibels, noiseFloor + 3) - noiseFloor) * adaptation
+                noiseFloor += (min(detectionLevel, noiseFloor + 3) - noiseFloor) * adaptation
                 preRoll.append((sample, decibels))
                 preRollDuration += sample.duration
                 while preRollDuration > preRollLimit, preRoll.count > 1 {
                     preRollDuration -= preRoll.removeFirst().sample.duration
                 }
                 loudDuration = isLoud ? loudDuration + sample.duration : 0
-                if loudDuration >= 0.12 {
+                if loudDuration >= 0.24 {
                     try beginClip(endingWith: sample)
                 }
             }
@@ -205,6 +209,44 @@ final class ClipCapture: @unchecked Sendable {
             lastLevelUpdate = now
             report(.level(decibels, isCapturing: isCapturing))
         }
+    }
+
+    private func analyze(_ sample: Sample) -> Double? {
+        guard let analysisBuffer = Self.copyBuffer(sample.buffer, frames: sample.buffer.frameLength),
+              let channels = analysisBuffer.floatChannelData,
+              Int(analysisBuffer.format.channelCount) == channelBaselines.count else { return nil }
+        let frames = Int(analysisBuffer.frameLength)
+        let stride = analysisBuffer.stride
+        var meanSquare = 0.0
+        var peak: Float = 0
+
+        // Filter and boost a separate copy so the saved clip keeps the original audio.
+        for channel in channelBaselines.indices {
+            var baseline = channelBaselines[channel]
+            var energy = 0.0
+            for frame in 0..<frames {
+                let index = frame * stride
+                let input = channels[channel][index]
+                baseline += rumbleCoefficient * (input - baseline)
+                let filtered = input - baseline
+                channels[channel][index] = filtered
+                energy += Double(filtered) * Double(filtered)
+                peak = max(peak, abs(filtered))
+            }
+            channelBaselines[channel] = baseline
+            meanSquare = max(meanSquare, energy / Double(frames))
+        }
+
+        if let speechAnalyzer {
+            let gain = min(4, 0.95 / max(peak, 0.0001))
+            for channel in channelBaselines.indices {
+                for frame in 0..<frames {
+                    channels[channel][frame * stride] *= gain
+                }
+            }
+            speechAnalyzer.analyze(analysisBuffer, atAudioFramePosition: nextFrame)
+        }
+        return max(-80, 10 * log10(meanSquare))
     }
 
     private func disableSpeechAnalysis() {
@@ -228,7 +270,7 @@ final class ClipCapture: @unchecked Sendable {
         // A strong result can keep a short utterance. A weaker result needs a second window.
         let previousEnd = previousSpeechCandidateEnd
         previousSpeechCandidateEnd = end
-        guard confidence >= 0.65 || previousEnd.map({ end - $0 <= 0.75 }) == true else { return }
+        guard confidence >= 0.58 || previousEnd.map({ end - $0 <= 0.45 }) == true else { return }
 
         if let activeClip {
             guard end > activeClip.streamStart else { return }
